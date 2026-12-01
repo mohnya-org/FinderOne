@@ -137,7 +137,8 @@ struct AppleScriptRunner {
         delay 0.1
         set finderWindowCount to my standardFinderWindowCount()
         tell application "System Events"
-            tell process "Finder"
+            set finderProcess to process "Finder"
+            tell finderProcess
                 -- Automatic retries must never steal focus from another app.
                 if not frontmost and not \(allowActivation ? "true" : "false") then
                     return "skip|Finder is not frontmost."
@@ -155,7 +156,7 @@ struct AppleScriptRunner {
                                         if \(allowActivation ? "true" : "false") then
                                             tell application "Finder" to activate
                                         else
-                                            if not frontmost of process "Finder" then return "skip|Finder is not frontmost."
+                                            if not frontmost of finderProcess then return "skip|Finder is not frontmost."
                                         end if
                                         click menu item (contents of mergeMenuName)
                                         set didMerge to true
