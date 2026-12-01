@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -57,8 +58,8 @@ final class AppState: ObservableObject {
     let loginItemManager = LoginItemManager()
     lazy var finderWindowMonitor = FinderWindowMonitor(
         permissionManager: permissionManager,
-        onMultipleWindowsDetected: { [weak self] in
-            self?.scheduleAutomaticMerge()
+        onMultipleWindowsDetected: { [weak self] isNewWindow in
+            self?.scheduleAutomaticMerge(isNewWindow: isNewWindow)
         },
         onWindowSnapshot: { [weak self] count in
             self?.statusText = count > 0 ? "Finder windows: \(count)" : "Finder not running or no windows."
@@ -146,22 +147,27 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func scheduleAutomaticMerge() {
+    private func scheduleAutomaticMerge(isNewWindow: Bool) {
         guard isEnabled, !isMergingNow, scheduledMerge == nil,
               NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder",
-              Date() >= nextAutomaticMergeDate else { return }
+              (Date() >= nextAutomaticMergeDate || isNewWindow) else { return }
 
         let workItem = DispatchWorkItem { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.scheduledMerge = nil
                 guard self.isEnabled else { return }
-                await self.performMerge(trigger: "automatic")
+                let document = self.finderWindowMonitor.createdWindowAttribute(kAXDocumentAttribute)
+                let title = self.finderWindowMonitor.createdWindowAttribute(kAXTitleAttribute)
+                let url = document.flatMap { URL(string: $0) }
+                await self.performMerge(trigger: "automatic", preferredTabTitle: title,
+                                        preferredTargetPath: url?.isFileURL == true ? url?.path : nil,
+                                        preferredDocumentToken: document)
             }
         }
         log("Automatic merge scheduled.")
         scheduledMerge = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: workItem)
+        DispatchQueue.main.async(execute: workItem)
     }
 
     private func startPermissionFollowUpPolling() {
@@ -213,6 +219,7 @@ final class AppState: ObservableObject {
             )
             switch result {
             case .merged(let count):
+                finderWindowMonitor.clearCreatedWindow()
                 log("Merged Finder windows via \(trigger) trigger. Remaining windows: \(count).")
             case .skipped(let reason):
                 log("Merge skipped: \(reason)")

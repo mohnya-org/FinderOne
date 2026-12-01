@@ -87,37 +87,60 @@ struct AppleScriptRunner {
             end tell
         end standardFinderWindowCount
 
-        on restorePreferredTab(preferredTargetPath, preferredDocumentToken, preferredTabTitle)
-            tell application "System Events"
-                tell process "Finder"
-                    try
-                        set tabButtons to radio buttons of tab group 1 of front window
-                    on error
-                        return false
-                    end try
-                    repeat with candidateButton in tabButtons
+        on matchesTarget(targetPath, documentToken, tabTitle)
+            if documentToken is not missing value then
+                if my finderFrontWindowDocumentToken() is documentToken then return true
+            end if
+            if targetPath is not missing value then
+                set currentPath to my finderFrontWindowTargetPath()
+                if currentPath is targetPath or currentPath is (targetPath & "/") then return true
+            end if
+            if targetPath is missing value and documentToken is missing value then
+                if tabTitle is not missing value then return my finderFrontWindowTitle() is tabTitle
+            end if
+            return false
+        end matchesTarget
+
+        on selectedTabMatches(tabID, targetPath, documentToken, tabTitle)
+            if tabID is not missing value then
+                tell application "Finder" to return (id of front Finder window) is tabID
+            end if
+            return my matchesTarget(targetPath, documentToken, tabTitle)
+        end selectedTabMatches
+
+        on restorePreferredTab(tabID, targetPath, documentToken, tabTitle)
+            if my selectedTabMatches(tabID, targetPath, documentToken, tabTitle) then return true
+            tell application "System Events" to tell process "Finder"
+                set nextTabCommand to missing value
+                repeat 12 times
+                    if not frontmost then return false
+                    repeat with menuName in {"Window", "ウインドウ", "ウィンドウ"}
                         try
-                            if not frontmost then return false
-                            click candidateButton
-                            -- Finder's scripting target can lag behind the selected AX tab.
-                            repeat 5 times
-                                delay 0.05
-                                if preferredTargetPath is not missing value then
-                                    if my finderFrontWindowTargetPath() is preferredTargetPath then return true
-                                end if
-                                if preferredDocumentToken is not missing value then
-                                    if my finderFrontWindowDocumentToken() is preferredDocumentToken then return true
+                            set windowMenu to menu 1 of menu bar item (contents of menuName) of menu bar 1
+                            repeat with commandName in {"Show Next Tab", "次のタブを表示"}
+                                set candidate to menu item (contents of commandName) of windowMenu
+                                if exists candidate then
+                                    if enabled of candidate then set nextTabCommand to candidate
                                 end if
                             end repeat
-                            if preferredTargetPath is missing value and preferredDocumentToken is missing value then
-                                if preferredTabTitle is not missing value then
-                                    if title of candidateButton is preferredTabTitle then return true
-                                end if
-                            end if
                         end try
+                        if nextTabCommand is not missing value then exit repeat
                     end repeat
-                    return false
-                end tell
+                    if nextTabCommand is not missing value then exit repeat
+                    delay 0.05
+                end repeat
+                if nextTabCommand is missing value then return false
+                tell application "Finder" to set maxSteps to count of Finder windows
+                -- Finder exposes individual tabs as Finder windows in its scripting dictionary.
+                repeat with stepIndex from 1 to (maxSteps + 1)
+                    if not frontmost then return false
+                    click nextTabCommand
+                    repeat 5 times
+                        delay 0.05
+                        if my selectedTabMatches(tabID, targetPath, documentToken, tabTitle) then return true
+                    end repeat
+                end repeat
+                return false
             end tell
         end restorePreferredTab
 
@@ -126,15 +149,22 @@ struct AppleScriptRunner {
                 return "skip|Finder is not running."
             end if
 
-            -- Capture after the loading debounce, immediately before merging.
-            if preferredTabTitle is missing value then set preferredTabTitle to my finderFrontWindowTitle()
-            if preferredTargetPath is missing value then set preferredTargetPath to my finderFrontWindowTargetPath()
-            if preferredDocumentToken is missing value then set preferredDocumentToken to my finderFrontWindowDocumentToken()
+            -- Polling and manual merges have no creation event to identify the target.
+            if preferredTabTitle is missing value and preferredDocumentToken is missing value and preferredTargetPath is missing value then
+                set preferredTabTitle to my finderFrontWindowTitle()
+                set preferredTargetPath to my finderFrontWindowTargetPath()
+                set preferredDocumentToken to my finderFrontWindowDocumentToken()
+            end if
+            set preferredTabID to missing value
+            if my matchesTarget(preferredTargetPath, preferredDocumentToken, preferredTabTitle) then
+                try
+                    set preferredTabID to id of front Finder window
+                end try
+            end if
         end tell
 
         -- The monitor already detected multiple windows. Let Finder's enabled menu
         -- command decide whether merging is possible, even if AX counts disagree.
-        delay 0.1
         set finderWindowCount to my standardFinderWindowCount()
         tell application "System Events"
             set finderProcess to process "Finder"
@@ -188,16 +218,8 @@ struct AppleScriptRunner {
             return "skip|Merge was requested but completion is unconfirmed (AX standard=" & remainingWindowCount & "); will retry."
         end if
 
-        if remainingWindowCount is 1 then
-            -- Tab controls may appear after the window animation completes.
-            repeat 10 times
-                tell application "System Events" to tell process "Finder"
-                    set tabsReady to exists tab group 1 of front window
-                end tell
-                if tabsReady then exit repeat
-                delay 0.1
-            end repeat
-            my restorePreferredTab(preferredTargetPath, preferredDocumentToken, preferredTabTitle)
+        if not my restorePreferredTab(preferredTabID, preferredTargetPath, preferredDocumentToken, preferredTabTitle) then
+            return "skip|Windows merged but the requested tab could not be selected."
         end if
         return "merged|" & remainingWindowCount
         """
