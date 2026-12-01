@@ -44,7 +44,7 @@ Official builds include **Automatically check for updates** and **Check for Upda
 
 ## How merging works
 
-FinderOne polls for standard Finder windows using the Accessibility API. When Finder is frontmost and several windows are open, it gives them about half a second to load, then invokes Finder’s built-in **Merge All Windows** command via AppleScript. Once the merge finishes, it restores the previously selected folder. If Finder temporarily disables the command or multiple windows remain, FinderOne retries after a short cooldown. This behavior depends on the commands and window information exposed by Finder.
+FinderOne listens for Finder window creation through the Accessibility API and also checks periodically for missed changes. When Finder is frontmost, it requests **Merge All Windows** as soon as a new window is detected. After the merge, it selects the folder from the new window. If Finder temporarily disables the command or multiple windows remain, FinderOne retries after a short cooldown. This behavior depends on the commands and window information exposed by Finder.
 
 ## Development
 

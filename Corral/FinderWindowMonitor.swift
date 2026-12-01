@@ -4,18 +4,66 @@ import ApplicationServices
 @MainActor
 final class FinderWindowMonitor {
     private let permissionManager: AccessibilityPermissionManager
-    private let onMultipleWindowsDetected: () -> Void
+    private let onMultipleWindowsDetected: (Bool) -> Void
     private let onWindowSnapshot: (Int) -> Void
     private let onPermissionChanged: (Bool) -> Void
     private let onLog: (String) -> Void
 
+    private var observer: AXObserver?
+    private var observedPID: pid_t?
+    private(set) var createdWindow: AXUIElement?
     private var timer: Timer?
+
+    func clearCreatedWindow() {
+        createdWindow = nil
+    }
+
+    func createdWindowAttribute(_ key: String) -> String? {
+        guard let createdWindow else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(createdWindow, key as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private func stopObserving() {
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+        observer = nil
+        observedPID = nil
+        createdWindow = nil
+    }
+
+    private func observeCreation(pid: pid_t) {
+        guard observedPID != pid else { return }
+        stopObserving()
+        var newObserver: AXObserver?
+        let result = AXObserverCreate(pid, { _, element, _, context in
+            guard let context else { return }
+            // This observer is installed exclusively on the main run loop.
+            MainActor.assumeIsolated {
+                let monitor = Unmanaged<FinderWindowMonitor>.fromOpaque(context).takeUnretainedValue()
+                var role: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &role) == .success,
+                      role as? String == kAXStandardWindowSubrole else { return }
+                monitor.createdWindow = element
+                monitor.onMultipleWindowsDetected(true)
+            }
+        }, &newObserver)
+        guard result == .success, let newObserver,
+              AXObserverAddNotification(newObserver, AXUIElementCreateApplication(pid),
+                                        kAXWindowCreatedNotification as CFString,
+                                        Unmanaged.passUnretained(self).toOpaque()) == .success else { return }
+        observer = newObserver
+        observedPID = pid
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(newObserver), .commonModes)
+    }
     private var lastKnownWindowCount = 0
     private var lastDetectionDiagnostic: String?
 
     init(
         permissionManager: AccessibilityPermissionManager,
-        onMultipleWindowsDetected: @escaping () -> Void,
+        onMultipleWindowsDetected: @escaping (Bool) -> Void,
         onWindowSnapshot: @escaping (Int) -> Void,
         onPermissionChanged: @escaping (Bool) -> Void,
         onLog: @escaping (String) -> Void
@@ -40,6 +88,7 @@ final class FinderWindowMonitor {
     }
 
     func stop() {
+        stopObserving()
         timer?.invalidate()
         timer = nil
         lastKnownWindowCount = 0
@@ -69,6 +118,7 @@ final class FinderWindowMonitor {
             return
         }
 
+        observeCreation(pid: finder.processIdentifier)
         let currentWindowCount = windowCount(for: finder.processIdentifier)
         onWindowSnapshot(currentWindowCount)
 
@@ -77,7 +127,7 @@ final class FinderWindowMonitor {
                 onLog("Detected \(currentWindowCount) Finder windows for automatic merge.")
             }
             // Retry even when the previous merge failed without changing the count.
-            onMultipleWindowsDetected()
+            onMultipleWindowsDetected(false)
         }
         lastKnownWindowCount = currentWindowCount
     }
