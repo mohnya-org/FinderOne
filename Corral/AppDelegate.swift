@@ -213,6 +213,7 @@ final class AppState: ObservableObject {
         do {
             let result = try appleScriptRunner.mergeFinderWindows(
                 allowActivation: trigger == "manual",
+                destination: finderWindowMonitor.mergeDestination(),
                 preferredTabTitle: preferredTabTitle,
                 preferredTargetPath: preferredTargetPath,
                 preferredDocumentToken: preferredDocumentToken
