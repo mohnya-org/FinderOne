@@ -1,118 +1,75 @@
-# FinderOne
+<p align="center">
+  <img src="Corral/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width="96" alt="">
+</p>
 
-A lightweight macOS menu bar app that automatically merges Finder windows into a single tabbed window.
+<h1 align="center">FinderOne</h1>
 
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue) ![Swift](https://img.shields.io/badge/Swift-5.9-orange) ![License: MIT](https://img.shields.io/badge/License-MIT-green)
+<p align="center">
+  <strong>Keep your Finder folders together in one tabbed window.</strong><br>
+  Open folders in separate windows as usual. FinderOne gathers them into tabs<br>
+  and keeps the folder you were using selected.
+</p>
 
-## What It Does
+<p align="center">
+  <a href="https://github.com/mohnya-org/FinderOne/releases/latest"><strong>Download for macOS</strong></a>
+  &nbsp;·&nbsp; macOS 14 or later &nbsp;·&nbsp; MIT
+</p>
 
-Every time you open a new Finder window, FinderOne detects it and merges all Finder windows into one tabbed window — automatically.
+## From windows to tabs
 
-No more cluttered desktops full of Finder windows.
+Say you have **Downloads** and **Projects** open in separate Finder windows. With **Auto Merge** on, FinderOne brings them together as two tabs. If you were looking at Projects, you stay on the Projects tab. If you’re working in another app, the merge waits until you return to Finder.
 
-## Features
+<table>
+  <tr>
+    <td valign="top">
+      <img src="docs/screenshots/menu-bar.png" width="300" alt="FinderOne menu bar panel in dark mode with Auto Merge enabled, a Merge Now button and recent activity">
+    </td>
+    <td valign="top">
+      <h3>In the menu bar</h3>
+      <p><strong>Auto Merge</strong><br>Leave it on to collect new windows as you work. Pause it when you want two folders side by side.</p>
+      <p><strong>Merge Now</strong><br>Gather open Finder windows on demand, even with Auto Merge paused.</p>
+      <p><strong>Launch at Login</strong><br>Have FinderOne ready the next time you sign in.</p>
+      <p><strong>Activity</strong><br>See what FinderOne detected. The copy button includes the full retained log, even entries shortened in the panel.</p>
+    </td>
+  </tr>
+</table>
 
-- Automatic merging of new Finder windows into tabs
-- Manual "Merge Now" for on-demand merging
-- Automatic updates and manual update checks
-- Launch at Login support
-- Minimal resource usage — sits quietly in your menu bar
+## Get started
 
-## Installation
+1. Install FinderOne from the [latest release](https://github.com/mohnya-org/FinderOne/releases/latest) and click its menu bar icon.
+2. Choose **Open System Settings** and enable FinderOne under **Privacy & Security → Accessibility** so it can monitor Finder windows.
+3. Open two Finder windows. On the first merge, approve the macOS **Automation** prompt so FinderOne can ask Finder to merge them.
 
-> Requires Xcode 15+ and macOS 14+.
+Official builds include **Automatically check for updates** and **Check for Updates…** in the panel. If your version predates the updater, install the latest release once to enable it.
 
-```bash
+## How merging works
+
+FinderOne polls for standard Finder windows using the Accessibility API. When Finder is frontmost and several windows are open, it gives them about half a second to load, then invokes Finder’s built-in **Merge All Windows** command via AppleScript. Once the merge finishes, it restores the previously selected folder. If Finder temporarily disables the command or multiple windows remain, FinderOne retries after a short cooldown. This behavior depends on the commands and window information exposed by Finder.
+
+## Development
+
+Build the Xcode project locally with Xcode 15 or later.
+
+```sh
 git clone https://github.com/mohnya-org/FinderOne.git
 cd FinderOne
 make build
 make run
 ```
 
-## Setup
-
-1. Launch FinderOne — it appears in your menu bar
-2. Click the menu bar icon and grant **Accessibility** permission when prompted
-3. That's it — new Finder windows will be automatically merged into tabs
-
-### Permissions
-
-| Permission | Why |
-|---|---|
-| **Accessibility** | Required to monitor Finder windows |
-| **Automation** | macOS will prompt on first merge (AppleScript → Finder) |
-
-## Updates
-
-FinderOne release builds can check for updates automatically. In the menu bar panel, use **Automatically check for updates** to enable or disable automatic checks, or choose **Check for Updates…** to check manually.
-
-If your installed version predates automatic update support, install a current release manually first.
-
-## How It Works
-
-1. Monitors standard Finder windows via the Accessibility API
-2. When multiple windows exist and Finder is frontmost, waits ~0.5s for loading before merging; background merges wait until you return to Finder
-3. Runs Finder's built-in `Merge All Windows` command via AppleScript
-4. Waits for the merge to finish and restores the tab that was frontmost immediately before merging
-5. Retries after a short cooldown if multiple windows remain, including after startup or a temporarily unavailable menu command
-
-Automatic merging never activates Finder. The Activity copy button copies all retained log entries in full, including entries hidden or truncated in the panel.
-
-## Building
-
-This is an Xcode project (not a Swift Package).
-
-```bash
-make build        # Build
-make debug-build  # Debug build
-make clean-build  # Clean + build
-make run          # Open the built app
-```
+The release-style build writes to `dist/FinderOne.app`. Use `make debug-build` for a debug build or `make clean-build` for a clean release build. Local builds skip Developer ID signing and notarization. Automatic updates require an update feed. For distribution instructions, see [Releasing FinderOne](docs/releasing.md).
 
 <details>
-<summary>Raw xcodebuild command</summary>
+<summary>Refresh the menu bar screenshot</summary>
 
-```bash
-xcodebuild \
-  -project Corral.xcodeproj \
-  -scheme Corral \
-  -configuration Debug \
-  -derivedDataPath tmp/DerivedData \
-  build CODE_SIGNING_ALLOWED=NO
+With FinderOne running, execute the following from the repository root.
+
+```sh
+swift scripts/capture-screenshot.swift
 ```
+
+The script opens the menu panel and captures its window to `docs/screenshots/menu-bar.png`. The terminal needs Accessibility and Screen Recording permissions for this capture. The Activity section shows the running app’s recent logs.
 
 </details>
 
-### Release-style build
-
-`make build` writes the app bundle to `dist/FinderOne.app`, matching the release workflow layout. Local builds do not perform Developer ID signing or notarization, and automatic updates are disabled unless configured.
-
-For maintainer setup, signing, notarization, and release instructions, see [Releasing FinderOne](docs/releasing.md).
-
-## Project Structure
-
-```
-Corral/
-├── CorralApp.swift                    # App entry point
-├── AppDelegate.swift                  # App state & orchestration
-├── MenuBarView.swift                  # Menu bar UI
-├── MenuBarIconFactory.swift           # Menu bar icon
-├── FinderWindowMonitor.swift          # Finder window monitoring
-├── AppleScriptRunner.swift            # Finder merge via AppleScript
-├── AccessibilityPermissionManager.swift
-└── LoginItemManager.swift
-```
-
-## Known Limitations
-
-- Monitoring is polling-based, not event-driven
-- Finder's `Merge All Windows` may be temporarily unavailable depending on Finder state
-- Behavior may be affected by future macOS or Finder changes
-
-## Contributing
-
 Issues and pull requests are welcome.
-
-## License
-
-MIT
