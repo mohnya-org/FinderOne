@@ -12,7 +12,24 @@ final class FinderWindowMonitor {
     private var observer: AXObserver?
     private var observedPID: pid_t?
     private(set) var createdWindow: AXUIElement?
+    private var lastFullScreenWindow: AXUIElement?
     private var timer: Timer?
+
+    // Finder can omit windows on another Space from AXWindows. Keep the actual
+    // element while it is visible, and revalidate it before each merge.
+    func fullScreenDestination() -> AXUIElement? {
+        if let lastFullScreenWindow, Self.isFullScreen(lastFullScreenWindow) {
+            return lastFullScreenWindow
+        }
+        return nil
+    }
+
+    nonisolated static func isFullScreen(_ window: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value) == .success
+            && (value as? Bool) == true
+    }
+
 
     func clearCreatedWindow() {
         createdWindow = nil
@@ -29,6 +46,7 @@ final class FinderWindowMonitor {
         if let observer {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
+        lastFullScreenWindow = nil
         observer = nil
         observedPID = nil
         createdWindow = nil
@@ -138,6 +156,9 @@ final class FinderWindowMonitor {
         let result = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
 
         let windows = result == .success ? (value as? [AXUIElement] ?? []) : []
+        if let destination = windows.first(where: { Self.isFullScreen($0) }) {
+            lastFullScreenWindow = destination
+        }
         let standardCount = windows.filter { window in
             var subrole: CFTypeRef?
             guard AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole) == .success else {
