@@ -26,7 +26,7 @@ struct AppleScriptRunner {
 
     func mergeFinderWindows(
         allowActivation: Bool = false,
-        fullScreenDestination: AXUIElement? = nil,
+        destination: AXUIElement? = nil,
         preferredTabTitle: String? = nil,
         preferredTargetPath: String? = nil,
         preferredDocumentToken: String? = nil
@@ -36,7 +36,10 @@ struct AppleScriptRunner {
         var sourceDocument = preferredDocumentToken
         var sourceID: Int?
         var canTransferFolder = false
-        if let fullScreenDestination {
+        var destinationFullScreen = false
+        if let destination {
+            guard let state = FinderWindowMonitor.fullScreenState(destination) else { return .skipped("Destination window is unavailable.") }
+            destinationFullScreen = state
             guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
                   allowActivation || finder.isActive else { return .skipped("Finder is not frontmost.") }
             let frontPath = frontFinderWindowTargetPath()
@@ -64,8 +67,7 @@ struct AppleScriptRunner {
             guard finder.isActive else { return .skipped("Finder is not frontmost.") }
             var originalWindow: CFTypeRef?
             if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &originalWindow) == .success,
-               let originalWindow, !CFEqual(originalWindow, fullScreenDestination),
-               !FinderWindowMonitor.isFullScreen(originalWindow as! AXUIElement),
+               let originalWindow, !CFEqual(originalWindow, destination),
                sourceID != nil, let frontPath {
                 canTransferFolder = true
                 sourcePath = frontPath
@@ -74,7 +76,7 @@ struct AppleScriptRunner {
                 // Choosing a Window menu entry also switches Spaces. AXRaise
                 // alone can set AXFocusedWindow before the Space is visible.
                 var title: CFTypeRef?
-                if AXUIElementCopyAttributeValue(fullScreenDestination, kAXTitleAttribute as CFString, &title) == .success,
+                if AXUIElementCopyAttributeValue(destination, kAXTitleAttribute as CFString, &title) == .success,
                    let title = title as? String {
                     _ = executeOptionalStringScript("""
                     tell application "System Events" to tell process "Finder"
@@ -98,20 +100,20 @@ struct AppleScriptRunner {
                 }
             }
             guard finder.isActive else { return .skipped("Finder is not frontmost.") }
-            AXUIElementSetAttributeValue(fullScreenDestination, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementPerformAction(fullScreenDestination, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(destination, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(destination, kAXRaiseAction as CFString)
             var focused = false
             for _ in 0..<30 {
                 guard finder.isActive else { return .skipped("Finder is not frontmost.") }
                 var window: CFTypeRef?
                 if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success,
-                   let window, CFEqual(window, fullScreenDestination) {
+                   let window, CFEqual(window, destination) {
                     focused = true
                     break
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
-            guard focused else { return .skipped("Waiting for the full-screen Finder window to receive focus.") }
+            guard focused else { return .skipped("Waiting for the destination Finder window to receive focus.") }
         }
         let preferredTabTitleLiteral = appleScriptStringLiteral(sourceTitle)
         let preferredTargetPathLiteral = appleScriptStringLiteral(sourcePath)
@@ -155,16 +157,16 @@ struct AppleScriptRunner {
             end tell
         end finderFrontWindowDocumentToken
 
-        on focusedFullScreen()
+        on destinationModeMatches()
             tell application "System Events" to tell process "Finder"
                 try
                     set focusedWindow to value of attribute "AXFocusedWindow"
-                    return (value of attribute "AXFullScreen" of focusedWindow) is true
+                    return (value of attribute "AXFullScreen" of focusedWindow) is \(destinationFullScreen ? "true" : "false")
                 on error
                     return false
                 end try
             end tell
-        end focusedFullScreen
+        end destinationModeMatches
 
         on standardFinderWindowCount()
             tell application "System Events"
@@ -268,13 +270,13 @@ struct AppleScriptRunner {
                 if not frontmost and not \(allowActivation ? "true" : "false") then
                     return "skip|Finder is not frontmost."
                 end if
-                if \(fullScreenDestination != nil ? "true" : "false") then
+                if \(destination != nil ? "true" : "false") then
                     repeat 40 times
                         if not frontmost then return "skip|Finder is not frontmost."
-                        if my focusedFullScreen() then exit repeat
+                        if my destinationModeMatches() then exit repeat
                         delay 0.05
                     end repeat
-                    if not my focusedFullScreen() then return "skip|Waiting for full-screen Space."
+                    if not my destinationModeMatches() then return "skip|Waiting for destination window."
                 end if
                 set totalWindowCount to count of windows
                 set didMerge to false
@@ -292,8 +294,8 @@ struct AppleScriptRunner {
                                             else
                                                 if not frontmost of finderProcess then return "skip|Finder is not frontmost."
                                             end if
-                                            if \(fullScreenDestination != nil ? "true" : "false") then
-                                                if not my focusedFullScreen() then return "skip|Full-screen destination lost focus."
+                                            if \(destination != nil ? "true" : "false") then
+                                                if not my destinationModeMatches() then return "skip|Destination window lost focus."
                                             end if
                                             click menu item (contents of mergeMenuName)
                                             set didMerge to true
@@ -312,10 +314,10 @@ struct AppleScriptRunner {
                 end if
 
                 -- Finder can disable Merge All Windows between Spaces. Transfer
-                -- the folder into a new tab of the full-screen host in that case.
+                -- the folder into a new tab of the destination window in that case.
                 if not didMerge and \(canTransferFolder ? "true" : "false") then
                     if not frontmost then return "skip|Finder is not frontmost."
-                    if not my focusedFullScreen() then return "skip|Full-screen destination lost focus."
+                    if not my destinationModeMatches() then return "skip|Destination window lost focus."
                     tell application "Finder"
                         set previousIDs to id of every Finder window
                         set hostID to id of front Finder window
@@ -340,7 +342,7 @@ struct AppleScriptRunner {
                         delay 0.05
                     end repeat
                     if previousIDs contains newID then return "skip|New tab unconfirmed."
-                    if not frontmost or not my focusedFullScreen() then return "skip|New tab lost full-screen focus."
+                    if not frontmost or not my destinationModeMatches() then return "skip|New tab lost destination focus."
                     tell application "Finder" to set target of Finder window id newID to sourceFolder
                     repeat 20 times
                         tell application "Finder" to set targetMatches to (target of Finder window id newID as alias) is sourceFolder
@@ -353,6 +355,11 @@ struct AppleScriptRunner {
                         if id of front Finder window is not newID then return "skip|New tab lost focus."
                         if (target of Finder window id preferredTabID as alias) is not sourceFolder then return "skip|Source folder changed."
                         close Finder window id preferredTabID
+                        repeat 20 times
+                            if not (exists Finder window id preferredTabID) then exit repeat
+                            delay 0.05
+                        end repeat
+                        if exists Finder window id preferredTabID then return "skip|Original window is still open."
                     end tell
                     set preferredTabID to newID
                     set didMerge to true
@@ -365,31 +372,31 @@ struct AppleScriptRunner {
 
         -- Wait for the actual window merge, rather than assuming 200 ms is enough.
         repeat 30 times
-            if my standardFinderWindowCount() is 1 then exit repeat
+            if \(canTransferFolder ? "true" : "false") or my standardFinderWindowCount() is 1 then exit repeat
             delay 0.1
         end repeat
         set remainingWindowCount to my standardFinderWindowCount()
-        if remainingWindowCount is not 1 then
+        if not \(canTransferFolder ? "true" : "false") and remainingWindowCount is not 1 then
             return "skip|Merge was requested but completion is unconfirmed (AX standard=" & remainingWindowCount & "); will retry."
         end if
 
         if not my restorePreferredTab(preferredTabID, preferredTargetPath, preferredDocumentToken, preferredTabTitle) then
             return "skip|Windows merged but the requested tab could not be selected."
         end if
-        if \(fullScreenDestination != nil ? "true" : "false") then
+        if \(destination != nil ? "true" : "false") then
             tell application "System Events" to tell process "Finder"
                 if not frontmost then return "skip|Finder is not frontmost."
                 set mergedWindow to value of attribute "AXFocusedWindow"
-                if not (value of attribute "AXFullScreen" of mergedWindow) then
-                    set value of attribute "AXFullScreen" of mergedWindow to true
+                if not my destinationModeMatches() then
+                    set value of attribute "AXFullScreen" of mergedWindow to \(destinationFullScreen ? "true" : "false")
                 end if
                 perform action "AXRaise" of mergedWindow
                 repeat 30 times
                     if not frontmost then return "skip|Finder is not frontmost."
-                    if my focusedFullScreen() then exit repeat
+                    if my destinationModeMatches() then exit repeat
                     delay 0.05
                 end repeat
-                if not my focusedFullScreen() then return "skip|Full-screen focus unconfirmed."
+                if not my destinationModeMatches() then return "skip|Destination display mode unconfirmed."
             end tell
         end if
         return "merged|" & remainingWindowCount

@@ -12,24 +12,69 @@ final class FinderWindowMonitor {
     private var observer: AXObserver?
     private var observedPID: pid_t?
     private(set) var createdWindow: AXUIElement?
-    private var lastFullScreenWindow: AXUIElement?
+    private var lastDestination: AXUIElement?
     private var timer: Timer?
 
-    // Finder can omit windows on another Space from AXWindows. Keep the actual
-    // element while it is visible, and revalidate it before each merge.
-    func fullScreenDestination() -> AXUIElement? {
-        if let lastFullScreenWindow, Self.isFullScreen(lastFullScreenWindow) {
-            return lastFullScreenWindow
+    // Finder can omit windows on other Spaces. Include the previous host if it
+    // is still a standard window, and never count the incoming window as a host.
+    func mergeDestination() -> AXUIElement? {
+        guard let pid = observedPID else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        let windows: [AXUIElement] = Self.attribute(app, kAXWindowsAttribute) ?? []
+        return chooseDestination(from: windows)
+    }
+
+    private func chooseDestination(from windows: [AXUIElement]) -> AXUIElement? {
+        var candidates = windows
+        if let lastDestination {
+            candidates.removeAll { CFEqual($0, lastDestination) }
+            candidates.insert(lastDestination, at: 0)
         }
-        return nil
+        var best: AXUIElement?
+        var bestCount = 0
+        for window in candidates {
+            if let createdWindow, CFEqual(window, createdWindow) { continue }
+            guard Self.attribute(window, kAXSubroleAttribute) as String? == kAXStandardWindowSubrole else { continue }
+            let count = Self.tabCount(window)
+            if count > bestCount {
+                best = window
+                bestCount = count
+            }
+        }
+        lastDestination = best
+        return best
     }
 
-    nonisolated static func isFullScreen(_ window: AXUIElement) -> Bool {
+    private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
+        return result as? T
+    }
+
+    private static func tabCount(_ window: AXUIElement) -> Int {
+        func count(in element: AXUIElement, depth: Int) -> Int {
+            if let tabs: [AXUIElement] = attribute(element, kAXTabsAttribute), !tabs.isEmpty { return tabs.count }
+            guard depth < 4, let children: [AXUIElement] = attribute(element, kAXChildrenAttribute) else { return 1 }
+            if attribute(element, kAXRoleAttribute) as String? == kAXTabGroupRole {
+                return max(1, children.filter { attribute($0, kAXRoleAttribute) as String? == kAXRadioButtonRole }.count)
+            }
+            var largest = 1
+            for child in children {
+                let role: String? = attribute(child, kAXRoleAttribute)
+                if role == kAXTabGroupRole || role == kAXGroupRole || role == kAXSplitGroupRole {
+                    largest = max(largest, count(in: child, depth: depth + 1))
+                }
+            }
+            return largest
+        }
+        return count(in: window, depth: 0)
+    }
+
+    nonisolated static func fullScreenState(_ window: AXUIElement) -> Bool? {
         var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value) == .success
-            && (value as? Bool) == true
+        guard AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value) == .success else { return nil }
+        return value as? Bool
     }
-
 
     func clearCreatedWindow() {
         createdWindow = nil
@@ -46,7 +91,7 @@ final class FinderWindowMonitor {
         if let observer {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
-        lastFullScreenWindow = nil
+        lastDestination = nil
         observer = nil
         observedPID = nil
         createdWindow = nil
@@ -156,9 +201,7 @@ final class FinderWindowMonitor {
         let result = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
 
         let windows = result == .success ? (value as? [AXUIElement] ?? []) : []
-        if let destination = windows.first(where: { Self.isFullScreen($0) }) {
-            lastFullScreenWindow = destination
-        }
+        _ = chooseDestination(from: windows)
         let standardCount = windows.filter { window in
             var subrole: CFTypeRef?
             guard AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole) == .success else {
