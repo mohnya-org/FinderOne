@@ -32,11 +32,17 @@ final class FinderWindowMonitor {
         }
         var best: AXUIElement?
         var bestCount = 0
+        var bestHasToolbar = false
         for window in candidates {
             if let createdWindow, CFEqual(window, createdWindow) { continue }
             guard Self.attribute(window, kAXSubroleAttribute) as String? == kAXStandardWindowSubrole else { continue }
             let count = Self.tabCount(window)
-            if count > bestCount {
+            guard count >= bestCount else { continue }
+            // A bare DMG installer can be first in AX order on startup or a manual merge.
+            let children: [AXUIElement] = Self.attribute(window, kAXChildrenAttribute) ?? []
+            let hasToolbar = children.contains { Self.attribute($0, kAXRoleAttribute) as String? == kAXToolbarRole }
+            if count > bestCount || (hasToolbar && !bestHasToolbar) {
+                bestHasToolbar = hasToolbar
                 best = window
                 bestCount = count
             }

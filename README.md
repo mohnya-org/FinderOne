@@ -46,7 +46,7 @@ Official builds include **Automatically check for updates** and **Check for Upda
 
 FinderOne listens for Finder window creation through the Accessibility API and also checks periodically for missed changes. When Finder is frontmost, it requests **Merge All Windows** as soon as a new window is detected. After the merge, it selects the folder from the new window. If Finder temporarily disables the command or multiple windows remain, FinderOne retries after a short cooldown. This behavior depends on the commands and window information exposed by Finder.
 
-New folders join the existing Finder window with the most tabs. FinderOne keeps that window in its current display mode, including regular and full-screen windows. When it transfers a folder by opening a new tab, the tab starts with its own navigation history.
+New folders join the existing Finder window with the most tabs. For equal tab counts, FinderOne prefers a window with a toolbar so a DMG installer won’t hide the usual Finder controls. FinderOne keeps that window in its current display mode, including regular and full-screen windows. When it transfers a folder by opening a new tab, the tab starts with its own navigation history.
 
 ## Development
 
