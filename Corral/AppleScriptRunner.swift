@@ -270,6 +270,8 @@ struct AppleScriptRunner {
                 if not frontmost and not \(allowActivation ? "true" : "false") then
                     return "skip|Finder is not frontmost."
                 end if
+                set hadToolbar to false
+                set savedSidebarWidth to 0
                 if \(destination != nil ? "true" : "false") then
                     repeat 40 times
                         if not frontmost then return "skip|Finder is not frontmost."
@@ -277,6 +279,13 @@ struct AppleScriptRunner {
                         delay 0.05
                     end repeat
                     if not my destinationModeMatches() then return "skip|Waiting for destination window."
+                    -- Capture the focused host before the incoming tab can change its layout.
+                    tell application "Finder"
+                        try
+                            set hadToolbar to toolbar visible of front Finder window
+                            if hadToolbar then set savedSidebarWidth to sidebar width of front Finder window
+                        end try
+                    end tell
                 end if
                 set totalWindowCount to count of windows
                 set didMerge to false
@@ -397,6 +406,19 @@ struct AppleScriptRunner {
                     delay 0.05
                 end repeat
                 if not my destinationModeMatches() then return "skip|Destination display mode unconfirmed."
+                if hadToolbar and frontmost then
+                    if my selectedTabMatches(preferredTabID, preferredTargetPath, preferredDocumentToken, preferredTabTitle) then
+                        tell application "Finder"
+                            try
+                                set mergedTab to front Finder window
+                                if not (toolbar visible of mergedTab) then set toolbar visible of mergedTab to true
+                                if savedSidebarWidth > 0 and (sidebar width of mergedTab) is 0 then
+                                    set sidebar width of mergedTab to savedSidebarWidth
+                                end if
+                            end try
+                        end tell
+                    end if
+                end if
             end tell
         end if
         return "merged|" & remainingWindowCount
